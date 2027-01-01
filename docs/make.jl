@@ -53,6 +53,7 @@ function main()
                 "Array Programming" => "usage/arrays.md",
                 "Tasks and Streams" => "usage/multitasking.md",
                 "KernelAbstractions" => "usage/kernelabstractions.md",
+                "Trimmed Libraries" => "usage/trim.md",
                 "Custom Structs in Kernels" => "tutorials/custom_structs.md",
                 "Performance Tips" => "tutorials/perf.md",
                 "Profiling" => "tutorials/profiling.md",

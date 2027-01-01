@@ -1,0 +1,28 @@
+name = "TrimAMDGPU"
+uuid = "75e4fe8d-9e85-4e39-a8dd-b4d0ecad4318"
+version = "0.1.0"
+
+[deps]
+AMDGPU = "21141c5a-9bdb-4563-92ae-f87d6854732e"
+GPUArrays = "0c68f7d7-f131-5f86-a1c3-88cf8149b2d7"
+GPUCompiler = "61eb1bfa-7361-4325-ad38-22787b887f55"
+GPUToolbox = "096a3bc2-3ced-46d0-87f4-dd12716f4bfc"
+JuliaC = "acedd4c2-ced6-4a15-accc-2607eb759ba2"
+KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
+LazyJLLWrappers = "21706172-204c-4d4f-5420-656854206f44"
+ROCm_Runtime = "3129f4d2-de71-4ff3-9833-76037e3ea355"
+ROCm_Runtime_Discovery = "0bf8d700-1fac-4a41-93ae-0195dedb3a15"
+
+[sources]
+AMDGPU = {path = "../../.."}
+GPUArrays = {url = "https://github.com/asinghvi17/GPUArrays.jl.git", rev = "94f158449c7ec518e89f2968ea727b455dfaffab"}
+GPUCompiler = {url = "https://github.com/asinghvi17/GPUCompiler.jl.git", rev = "f054e54b3d63e7a158f404e57a0e4e781781e1e1"}
+GPUToolbox = {url = "https://github.com/JuliaGPU/GPUToolbox.jl.git", rev = "e4497d48603d7627838c8a8894ce6a4b80ceaf84"}
+JuliaC = {url = "https://github.com/asinghvi17/JuliaC.jl.git", rev = "e432b40a23cdc336de250f82bfd47c47001aa81e"}
+KernelAbstractions = {url = "https://github.com/asinghvi17/KernelAbstractions.jl.git", rev = "604df205283820c8bcfb293c07c97446570443b0"}
+ROCm_Runtime = {path = "../../../ROCm_Runtime"}
+ROCm_Runtime_Discovery = {path = "../../../ROCm_Runtime_Discovery"}
+
+[compat]
+LazyJLLWrappers = "=1.2.8"
+julia = "1.14"

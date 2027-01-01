@@ -117,8 +117,10 @@ function memory_pool_handle_type!(type::String)
     @set_preferences!("memory_pool_handle_type" => type)
 end
 
-memory_pool_handle_type()::String = @load_preference(
-    "memory_pool_handle_type", Sys.iswindows() ? "none" : "posix_fd")
+# Like the library selection, changing the pool kind takes effect in a new session.
+const MEMORY_POOL_HANDLE_TYPE = @load_preference(
+    "memory_pool_handle_type", Sys.iswindows() ? "none" : "posix_fd")::String
+memory_pool_handle_type() = MEMORY_POOL_HANDLE_TYPE
 
 """
     memory_pool_exportable(dev::HIPDevice = AMDGPU.device())::Bool
@@ -651,10 +653,7 @@ function pool_release(managed::Managed)
         Base.@atomic alloc_stats.free_bytes += sz
         Base.@atomic alloc_stats.total_time += time
     catch ex
-        Base.showerror_nostdio(ex,
-            "WARNING: Error while freeing $(Base.format_bytes(sz)) of GPU memory")
-        Base.show_backtrace(Core.stdout, catch_backtrace())
-        Core.println()
+        @warn "Error while freeing $(Base.format_bytes(sz)) of GPU memory" exception=(ex, catch_backtrace())
     end
     return
 end

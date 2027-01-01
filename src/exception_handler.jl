@@ -79,6 +79,15 @@ function throw_if_exception(dev::HIPDevice)
 end
 
 function KernelState(dev::HIPDevice, fun::HIP.HIPFunction)
+    if isempty(fun.global_hostcalls)
+        return KernelState(exception_info(dev), fun.handle, C_NULL, C_NULL, C_NULL,
+                           C_NULL, launch_seed())
+    end
+    fun.hostcall_state == C_NULL && error("This kernel was loaded without hostcall support")
+    return ccall(fun.hostcall_state, KernelState, (Any, Any), dev, fun)
+end
+
+function kernel_state_with_hostcalls(dev::HIPDevice, fun::HIP.HIPFunction)
     global_hostcalls = fun.global_hostcalls
     malloc_ptr = :malloc_hostcall in global_hostcalls ?
         Compiler.create_malloc_hostcall!() : C_NULL
@@ -92,6 +101,11 @@ function KernelState(dev::HIPDevice, fun::HIP.HIPFunction)
     return KernelState(exception_info(dev), fun.handle, malloc_ptr, free_ptr, print_ptr,
                        printf_ptr, launch_seed())
 end
+
+# Only JIT-linked kernels carry this entry point, so prebuilt programs don't contain
+# hostcall setup. The call still happens at launch time, as in ordinary sessions.
+hostcall_kernel_state() = @cfunction(kernel_state_with_hostcalls, KernelState,
+                                    (Ref{HIPDevice}, Ref{HIP.HIPFunction}))
 
 # a private RNG, so that kernel launches don't advance the user's default RNG
 launch_rng() = get!(Random.Xoshiro, task_local_storage(), :AMDGPU_launch_rng)::Random.Xoshiro

@@ -35,16 +35,18 @@ mutable struct HIPFunction
     const handle::hipFunction_t
     const mod::HIPModule
     const global_hostcalls::Vector{Symbol}
+    const hostcall_state::Ptr{Cvoid}
 
     # queried for every KernelAbstractions launch, so cached; see `max_threads_per_block`
     # and `launch_configuration`
     @atomic max_threads::Int                 # 0 until queried
     @atomic launch_config::NTuple{2, Cint}  # (gridsize, groupsize), (0, 0) until queried
 
-    function HIPFunction(mod::HIPModule, name::String, global_hostcalls::Vector{Symbol})
+    function HIPFunction(mod::HIPModule, name::String, global_hostcalls::Vector{Symbol},
+                         hostcall_state::Ptr{Cvoid}=AMDGPU.hostcall_kernel_state())
         fun_ref = Ref{hipFunction_t}()
         hipModuleGetFunction(fun_ref, mod, name)
-        new(fun_ref[], mod, global_hostcalls, 0, (Cint(0), Cint(0)))
+        new(fun_ref[], mod, global_hostcalls, hostcall_state, 0, (Cint(0), Cint(0)))
     end
 end
 

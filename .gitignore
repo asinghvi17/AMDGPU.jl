@@ -14,3 +14,7 @@ Manifest*.toml
 LocalPreferences.toml
 
 test/gpuarrays_generated_tests.jl
+
+/test/trim/example/host
+/test/trim/example/host_threads
+/test/trim/example/*.so

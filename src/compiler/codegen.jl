@@ -355,7 +355,7 @@ function hipfunction_lookup(
         cached_dev == dev && return cached_fun
     end
 
-    fun = hiplink(job, res.obj::Vector{UInt8}, res.entry::String, res.global_hostcalls,
+    fun = hiplink(res.obj::Vector{UInt8}, res.entry::String, res.global_hostcalls,
                   res.relocations, res.exception_sites)
     # Don't cache session-local handles while generating output: the results
     # struct is serialized into the package image along with its CodeInstance,
@@ -521,11 +521,12 @@ end
 
 # link a compiled shared object into a session-local `HIPFunction` on the active device,
 # filling in the host addresses the object was compiled to expect.
-function hiplink(@nospecialize(job::CompilerJob), obj, entry, global_hostcalls, relocations,
-                 exception_sites)
+function hiplink(obj, entry, global_hostcalls, relocations,
+                 exception_sites, ::Val{hostcalls}=Val(true)) where {hostcalls}
     mod = HIP.HIPModule(obj)
     patch_relocations!(mod, relocations)
-    fun = HIP.HIPFunction(mod, entry, global_hostcalls)
+    initializer = hostcalls ? AMDGPU.hostcall_kernel_state() : C_NULL
+    fun = HIP.HIPFunction(mod, entry, global_hostcalls, initializer)
     AMDGPU.register_exception_sites!(fun, exception_sites)
     return fun
 end

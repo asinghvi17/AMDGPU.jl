@@ -233,7 +233,7 @@ function dxcore_adapter(adapter::Ptr{Cvoid})
                           integrated !== nothing && integrated[] != 0)
 end
 
-function dxcore_adapters()
+function dxcore_adapters()::Vector{DisplayAdapter}
     adapters = DisplayAdapter[]
     # COM calls below assume the x64/aarch64 calling convention (no stdcall on 32-bit)
     Sys.WORD_SIZE == 64 || return adapters

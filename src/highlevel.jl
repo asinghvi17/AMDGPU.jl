@@ -40,23 +40,7 @@ function synchronize(stm::HIPStream = stream();
     throw_if_exception(stm.device)
     stop_hostcalls || return
 
-    # Stop any running global hostcall.
-    global_hostcall_names = (
-        :malloc_hostcall, :free_hostcall, :print_hostcall, :printf_hostcall)
-    for gbl in global_hostcall_names
-        hc = AMDGPU.Device.get_named_perdevice_hostcall(stm.device, gbl)
-        isnothing(hc) && continue
-        hc[1].finish[] && continue
-
-        # Signal HostCall to exit.
-        AMDGPU.Device.finish!(hc[1])
-        # Remove it from global hostcalls, so that new one is created.
-        AMDGPU.Device.remove_perdevice_hostcall!(stm.device, gbl)
-        # Free buffers.
-        AMDGPU.Device.free!(hc[1])
-
-        @info "Stopped global hostcall: `$gbl`."
-    end
+    Device.stop_hostcalls!(stm.device)
     return
 end
 # TODO

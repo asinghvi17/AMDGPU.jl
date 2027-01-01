@@ -34,16 +34,31 @@ global libMIOpen::String = ""
 
 is_available() = !isempty(artifact_dir)
 
+# An explicit architecture fixes the platform when precompiling, like a JLL.
+# Embed the platform so the artifact macro can resolve its hash at expansion time.
+if arch_preference !== missing
+    const artifact_platform = augment_platform!(HostPlatform())
+    if artifact_hash("ROCm_Runtime", joinpath(@__DIR__, "..", "Artifacts.toml");
+                     platform=artifact_platform) === nothing
+        artifact_root() = ""
+    else
+        @eval artifact_root() = @artifact_str("ROCm_Runtime", $artifact_platform)
+    end
+else
+    artifact_root() = @artifact_str("ROCm_Runtime", augment_platform!(HostPlatform()))
+end
+
 # Resolve the artifact for this host, or "" if no bundle matches (e.g. no
 # supported GPU detected, or a local ROCm was requested).
 function find_artifact_dir()::String
     local_preference === true && return ""
     dir = try
-        @artifact_str("ROCm_Runtime", augment_platform!(HostPlatform()))
+        artifact_root()
     catch err
         @debug "Could not resolve the ROCm_Runtime artifact" exception=(err, catch_backtrace())
         return ""
     end
+    isempty(dir) && return ""
     # Windows bundles wrap everything in a top-level directory, Linux ones don't.
     entries = readdir(dir)
     if length(entries) == 1 && startswith(only(entries), "therock-dist-")
