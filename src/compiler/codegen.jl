@@ -17,7 +17,20 @@ HIPCompilerParams(wavefrontsize64::Bool, unsafe_fp_atomics::Bool, atomic_memory_
     HIPCompilerParams(wavefrontsize64, unsafe_fp_atomics, atomic_memory_assumptions, 0)
 
 const HIPCompilerConfig = CompilerConfig{GCNCompilerTarget, HIPCompilerParams}
-const HIPCompilerJob = CompilerJob{GCNCompilerTarget, HIPCompilerParams}
+# A separate parameter type keeps ordinary compiler jobs and their cache keys unchanged.
+struct BitcodeCompilerParams <: AbstractCompilerParams
+    wavefrontsize64::Bool
+    unsafe_fp_atomics::Bool
+    atomic_memory_assumptions::Bool
+    waves_per_eu::Int
+end
+const HIPCompilerJob = CompilerJob{GCNCompilerTarget,<:Union{HIPCompilerParams,BitcodeCompilerParams}}
+portable_bitcode(job::HIPCompilerJob) = job.config.params isa BitcodeCompilerParams
+
+function GPUCompiler.isintrinsic(@nospecialize(job::HIPCompilerJob), fn::String)
+    portable_bitcode(job) && (startswith(fn, "__ocml_") || startswith(fn, "__ockl_")) && return true
+    invoke(GPUCompiler.isintrinsic, Tuple{CompilerJob{GCNCompilerTarget},String}, job, fn)
+end
 
 """
     HIPResults
@@ -84,10 +97,12 @@ GPUCompiler.kernel_state_type(@nospecialize(::HIPCompilerJob)) = AMDGPU.KernelSt
 GPUCompiler.relocation_lowering(@nospecialize(::HIPCompilerJob)) = :patch
 
 GPUCompiler.device_libraries(@nospecialize(job::HIPCompilerJob)) =
+    portable_bitcode(job) ? (GPUCompiler.runtime_library(AMDGPU),) :
     (GPUCompiler.runtime_library(AMDGPU),
      rocm_device_libraries(job.config.target, job.config.params.wavefrontsize64)...)
 
 function GPUCompiler.prepare_device_ir!(@nospecialize(job::HIPCompilerJob), mod::LLVM.Module)
+    portable_bitcode(job) && return
     fold_wavefrontsize!(mod, job.config.params.wavefrontsize64)
 
     for f in mod.functions
@@ -120,7 +135,7 @@ function GPUCompiler.finish_module!(
         Tuple{CompilerJob{GCNCompilerTarget}, typeof(mod), typeof(entry)},
         job, mod, entry)
 
-    fold_wavefrontsize!(mod, job.config.params.wavefrontsize64)
+    portable_bitcode(job) || fold_wavefrontsize!(mod, job.config.params.wavefrontsize64)
 
     # Set kernel target cpu and features.
     if entry.callconv == LLVM.CallConv.AMDGPUKERNEL
@@ -134,8 +149,10 @@ function GPUCompiler.finish_module!(
         implicitarg_attr = StringAttribute("amdgpu-implicitarg-num-bytes", "256")
 
         attrs = entry.function_attributes
-        push!(attrs, target_cpu_attr)
-        push!(attrs, target_features_attr)
+        if !portable_bitcode(job)
+            push!(attrs, target_cpu_attr)
+            push!(attrs, target_features_attr)
+        end
         # Before LLVM 20 the back-end only understood the function attribute.
         # Newer bitcode readers upgrade it to metadata on *every* FP atomic,
         # overriding the per-instruction choices in annotate_atomics!.
@@ -199,6 +216,12 @@ function annotate_atomics!(mod::LLVM.Module, job::HIPCompilerJob)
         if params.unsafe_fp_atomics && inst.binop == LLVM.AtomicRMWBinOp.FAdd &&
            inst.value_type isa LLVM.FloatType
             md[denormal_md] = empty_md
+            if portable_bitcode(job)
+                # LLVM 24 renamed this permission. Unknown metadata is ignored, so
+                # both readers can consume the same image without guessing COMGR's LLVM.
+                md["amdgpu.ignore.denormal.mode"] = empty_md
+                md["atomic.ignore.denormal.mode"] = empty_md
+            end
         end
     end
 end
@@ -544,6 +567,29 @@ end
 
 # Run amdgpu-attributor so that the amdgpu specific attributes are added
 # This reduces some register usage
+function expand_portable_atomics!(mod::LLVM.Module)
+    expand = LLVM.AtomicRMWInst[]
+    for fn in mod.functions, bb in fn.blocks, inst in bb.instructions
+        if GPUCompiler.is_atomic_memop(inst) || inst isa LLVM.FenceInst
+            inst.syncscope.name in ("cluster", "cluster-one-as") &&
+                throw(ArgumentError("portable bitcode does not support cluster atomic synchronization scopes"))
+        end
+        inst isa LLVM.AtomicRMWInst || continue
+        T = inst.value_operand.value_type
+        T isa LLVM.IntegerType || continue
+        as = inst.pointer_operand.value_type.addrspace
+        # Cover both known GCN backend bugs irrespective of writer version/CPU:
+        # USubSat32 selection, and broadcasting live 8/16-bit RMW results.
+        if (T.width == 32 && inst.binop == LLVM.AtomicRMWBinOp.USubSat && as in (0, 3)) ||
+           (T.width in (8, 16) && as in (0, 1, 3) &&
+            inst.binop in GPUCompiler.OPTIMIZED_ATOMICRMW_OPS && !isempty(inst.uses))
+            push!(expand, inst)
+        end
+    end
+    foreach(GPUCompiler.expand_to_cmpxchg!, expand)
+    return
+end
+
 function GPUCompiler.finish_ir!(
     @nospecialize(job::HIPCompilerJob), mod::LLVM.Module, entry::LLVM.Function,
 )
@@ -552,6 +598,7 @@ function GPUCompiler.finish_ir!(
         job, mod, entry)
 
     # after optimization, so that sync scopes have their AMDGPU names
+    portable_bitcode(job) && expand_portable_atomics!(mod)
     annotate_atomics!(mod, job)
 
     job.config.kernel || return entry
@@ -559,7 +606,7 @@ function GPUCompiler.finish_ir!(
     name = entry.name
     # The textual pass name is only registered since LLVM 18; it's a pure
     # optimization, so skip it on older LLVM (e.g. Julia 1.10's LLVM 15).
-    if LLVM.version() >= v"18"
+    if !portable_bitcode(job) && LLVM.version() >= v"18"
         @dispose tm=GPUCompiler.llvm_machine(job.config.target) pb=PassBuilder() begin
             add!(pb, "amdgpu-attributor")
             run!(pb, mod, tm)

@@ -30,6 +30,7 @@ include("dynamic_memory.jl")
 include("codegen.jl")
 @static if isdefined(GPUCompiler, :prebuilt_type)
     include("prebuilt.jl")
+    include("prebuilt_bitcode.jl")
 end
 
 end

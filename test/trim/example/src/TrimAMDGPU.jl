@@ -111,4 +111,7 @@ Base.@ccallable function check_matrix()::Cint
     return 0
 end
 
+include("probes.jl")
+include("review_probes.jl")
+
 end

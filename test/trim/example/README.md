@@ -18,3 +18,6 @@ TRIM_CHECK=check_matrix test/trim/example/host "$PWD/test/trim/example/libtrimam
 
 `trim_overrides.jl` works around two parts of Base that can't be trimmed yet: the argument
 types of finalizers, and printing of caught exceptions.
+
+To test the LLVM bitcode instead of machine code, set `prebuilt_arch = []` and
+`prebuilt_bitcode = true` under `[AMDGPU]` in `LocalPreferences.toml` before building.

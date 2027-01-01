@@ -1,9 +1,17 @@
 # Kernels of `juliac --trim` programs are compiled without a device during the build.
 # Unlike PTX, a code object only runs on the architecture it was compiled for.
+const PREBUILT_BITCODE = Preferences.@load_preference("prebuilt_bitcode", false)
+function prebuilt_bitcode()
+    value = PREBUILT_BITCODE
+    value isa Bool || throw(ArgumentError("`prebuilt_bitcode` must be a boolean"))
+    return value
+end
+
 function prebuilt_archs(;
     archs = Preferences.load_preference(AMDGPU, "prebuilt_arch", nothing),
 )
-    archs isa Vector && !isempty(archs) && all(x -> x isa String, archs) ||
+    prebuilt_bitcode() && archs === nothing && return String[]
+    archs isa Vector && (!isempty(archs) || prebuilt_bitcode()) && all(x -> x isa String, archs) ||
         throw(ArgumentError("set AMDGPU's `prebuilt_arch` preference to a nonempty list, such as [\"gfx942\"]"))
     for arch in archs
         parts = split(arch, ':')
@@ -60,7 +68,8 @@ struct PrebuiltKernel
     functions::Vector{Tuple{HIP.HIPDevice,HIP.HIPFunction}}
 end
 
-GPUCompiler.prebuilt_type(::Type{<:KernelLinker}) = Vector{PrebuiltKernel}
+GPUCompiler.prebuilt_type(::Type{<:KernelLinker}) =
+    prebuilt_bitcode() ? PrebuiltImages : Vector{PrebuiltKernel}
 
 # Explicit hostcall arguments and captures don't use the global hostcall markers.
 function prebuilt_uses_hostcall(@nospecialize(T), seen=Set{Any}())
@@ -90,8 +99,14 @@ function GPUCompiler.prebuild(::Type{<:KernelLinker}, ft::Type, tt::Type,
         variants = [merge(kw, NamedTuple{(name,)}((value,))) for kw in variants
                                                              for value in (false, true)]
     end
-    return PrebuiltKernel[prebuild_variant(ft, tt, arch; maxthreads, kw...) for arch in archs
+    native = PrebuiltKernel[prebuild_variant(ft, tt, arch; maxthreads, kw...) for arch in archs
                                                                for kw in variants]
+    prebuilt_bitcode() || return native
+    # Fallback uses the device default wave size, so do not duplicate neutral IR for it.
+    options = unique([(; unsafe_fp_atomics=get(kw, :unsafe_fp_atomics, true),
+                         atomic_memory_assumptions=get(kw, :atomic_memory_assumptions, true))
+                      for kw in variants])
+    return PrebuiltImages(native, [cached_prebuild_bitcode(ft, tt; maxthreads, kw...) for kw in options])
 end
 
 function prebuild_variant(ft::Type, tt::Type, arch::String;
@@ -117,6 +132,14 @@ function GPUCompiler.load_prebuilt(variants::Vector{PrebuiltKernel},
     (dev, kw)::Tuple{HIP.HIPDevice,NamedTuple},
 )
     get(kw, :kernel, true) || throw(ArgumentError("trimmed programs require `kernel=true`"))
+    selected = select_native(variants, dev, kw)
+    selected === nothing &&
+        throw(ArgumentError("no prebuilt kernel matches device $(HIP.gcn_arch(dev)) and its compiler options; rebuild with a matching `prebuilt_arch` preference"))
+    check_prebuilt_bound(selected.maxthreads, kw)
+    return load_variant(selected, dev)
+end
+
+function select_native(variants::Vector{PrebuiltKernel}, dev::HIP.HIPDevice, kw::NamedTuple)
     selected = nothing
     specificity = -1
     for image in variants
@@ -128,16 +151,17 @@ function GPUCompiler.load_prebuilt(variants::Vector{PrebuiltKernel},
         score > specificity || continue
         selected, specificity = image, score
     end
-    selected === nothing &&
-        throw(ArgumentError("no prebuilt kernel matches device $(HIP.gcn_arch(dev)) and its compiler options; rebuild with a matching `prebuilt_arch` preference"))
-    bound = selected.maxthreads
+    return selected
+end
+
+function check_prebuilt_bound(bound::Union{Nothing,Int}, kw::NamedTuple)
     requested = get(kw, :maxthreads, nothing)
     if bound !== nothing
         requested === nothing && throw(ArgumentError("this kernel was compiled with `prebuilt_maxthreads=$bound`; pass `maxthreads` or rebuild without this preference"))
         threads = requested isa Tuple ? prod(requested) : requested
         0 < threads <= bound || throw(ArgumentError("requested `maxthreads=$requested` exceeds the compiled `prebuilt_maxthreads=$bound`; change the preference and rebuild"))
     end
-    return load_variant(selected, dev)
+    return nothing
 end
 
 function load_variant(image::PrebuiltKernel, dev::HIP.HIPDevice)

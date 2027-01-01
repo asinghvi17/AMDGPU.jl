@@ -14,8 +14,8 @@ prebuilt_arch = ["gfx942", "gfx950", "gfx1200"]
 prebuilt_maxthreads = 64
 ```
 
-`prebuilt_arch` is required. Each entry produces machine code for that exact ISA;
-there is no build-machine fallback. Generic LLVM targets are not supported.
+`prebuilt_arch` is required unless `prebuilt_bitcode` is set. Each entry produces machine code for that exact ISA;
+there is no build-machine fallback. To also support other GPUs, see below.
 CDNA uses 64-wide wavefronts by default, while RDNA uses 32-wide wavefronts.
 
 Target IDs may include `:sramecc+`, `:sramecc-`, `:xnack+` or `:xnack-`.
@@ -36,3 +36,19 @@ The boolean options `wavefrontsize64`, `unsafe_fp_atomics`, and
 and `waves_per_eu` must be omitted or `nothing`. Custom kernel names and kernels
 requiring hostcalls, including printing, allocation or freeing, are rejected
 during the build. Normal sessions retain their usual compiler and options.
+
+## Supporting other GPUs
+
+```toml
+[AMDGPU]
+prebuilt_arch = ["gfx942", "gfx1200"]
+prebuilt_bitcode = true
+```
+
+With `prebuilt_bitcode`, the library also stores each kernel as LLVM bitcode. When no machine
+code matches the device, AMD's code object manager (`libamd_comgr`, version 3) finishes the
+bitcode for it on the first launch. This needs the ROCm device libraries, but not Julia's
+compiler. The result is reused for later launches, but isn't saved to disk.
+
+The bitcode only supports the default wavefront size of the device. Launches that pass
+another `wavefrontsize64` need matching machine code.
